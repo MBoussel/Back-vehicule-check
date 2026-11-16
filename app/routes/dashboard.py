@@ -41,11 +41,15 @@ def get_dashboard_stats(db: Session = Depends(get_db)) -> dict[str, Any]:
     total_contracts = len(contracts)
     total_km = 0
     total_damage_fees = 0.0
+    total_fuel_reimbursements = 0.0
+    total_collected = 0.0
 
     source_distribution: dict[str, float] = defaultdict(float)
     revenue_by_vehicle: dict[str, float] = defaultdict(float)
     net_by_vehicle: dict[str, float] = defaultdict(float)
     damage_fees_by_vehicle: dict[int, float] = defaultdict(float)
+    fuel_reimbursements_by_vehicle: dict[str, float] = defaultdict(float)
+    collected_by_vehicle: dict[str, float] = defaultdict(float)
     damage_fee_contracts_by_vehicle: dict[int, list[dict[str, Any]]] = defaultdict(list)
     km_by_vehicle: dict[str, int] = defaultdict(int)
     contracts_by_vehicle: dict[str, int] = defaultdict(int)
@@ -67,14 +71,29 @@ def get_dashboard_stats(db: Session = Depends(get_db)) -> dict[str, Any]:
 
         revenue = 0.0
         net_revenue = 0.0
+        collected = 0.0
+        fuel_reimbursement = 0.0
         driven_km = 0
 
         # =========================
         # CONTRAT EXTERNE
         # =========================
         if contract.is_external:
-            revenue = decimal_to_float(contract.rental_price)
-            net_revenue = decimal_to_float(contract.net_revenue)
+            gross_rental = decimal_to_float(contract.rental_price)
+            net_rental = decimal_to_float(contract.net_revenue)
+            closure: ContractClosure | None = contract.closure
+
+            extra_km_revenue = decimal_to_float(closure.extra_km_fee) if closure else 0.0
+            cleaning_revenue = decimal_to_float(closure.cleaning_fee) if closure else 0.0
+            other_revenue = decimal_to_float(closure.other_fee) if closure else 0.0
+            discount = decimal_to_float(closure.discount_amount) if closure else 0.0
+            fuel_reimbursement = decimal_to_float(closure.fuel_fee) if closure else 0.0
+
+            # CA = location brute + prestations/suppléments, hors remboursement carburant.
+            revenue = gross_rental + extra_km_revenue + cleaning_revenue + other_revenue - discount
+            # Net = location après commission plateforme + mêmes recettes additionnelles.
+            net_revenue = net_rental + extra_km_revenue + cleaning_revenue + other_revenue - discount
+            collected = (decimal_to_float(closure.final_total) if closure else net_rental)
 
             if (
                 contract.external_start_mileage is not None
@@ -96,9 +115,23 @@ def get_dashboard_stats(db: Session = Depends(get_db)) -> dict[str, Any]:
             closure: ContractClosure | None = contract.closure
 
             if closure is not None:
-                revenue = decimal_to_float(closure.final_total)
-                net_revenue = decimal_to_float(closure.final_total)
+                base_rental = decimal_to_float(closure.rental_price)
+                extra_km_revenue = decimal_to_float(closure.extra_km_fee)
+                cleaning_revenue = decimal_to_float(closure.cleaning_fee)
+                other_revenue = decimal_to_float(closure.other_fee)
+                discount = decimal_to_float(closure.discount_amount)
+                fuel_reimbursement = decimal_to_float(closure.fuel_fee)
+
+                revenue = base_rental + extra_km_revenue + cleaning_revenue + other_revenue - discount
+                net_revenue = revenue
+                collected = decimal_to_float(closure.final_total)
                 driven_km = closure.driven_km or 0
+
+            else:
+                base_rental = decimal_to_float(contract.rental_price)
+                revenue = base_rental
+                net_revenue = base_rental
+                collected = base_rental
 
             source_distribution["Interne"] += net_revenue
 
@@ -122,10 +155,14 @@ def get_dashboard_stats(db: Session = Depends(get_db)) -> dict[str, Any]:
 
         total_revenue += revenue
         total_net_revenue += net_revenue
+        total_fuel_reimbursements += fuel_reimbursement
+        total_collected += collected
         total_km += driven_km
 
         revenue_by_vehicle[vehicle_name] += revenue
         net_by_vehicle[vehicle_name] += net_revenue
+        fuel_reimbursements_by_vehicle[vehicle_name] += fuel_reimbursement
+        collected_by_vehicle[vehicle_name] += collected
         km_by_vehicle[vehicle_name] += driven_km
 
         revenue_by_month[month_key] += revenue
@@ -148,6 +185,8 @@ def get_dashboard_stats(db: Session = Depends(get_db)) -> dict[str, Any]:
                     net_by_vehicle.get(vehicle_name, 0),
                     2,
                 ),
+                "fuel_reimbursements": round(fuel_reimbursements_by_vehicle.get(vehicle_name, 0), 2),
+                "total_collected": round(collected_by_vehicle.get(vehicle_name, 0), 2),
                 "damage_fees": round(
                     damage_fees_by_vehicle.get(vehicle.id, 0),
                     2,
@@ -170,6 +209,8 @@ def get_dashboard_stats(db: Session = Depends(get_db)) -> dict[str, Any]:
         "kpis": {
             "total_revenue": round(total_revenue, 2),
             "total_net_revenue": round(total_net_revenue, 2),
+            "total_fuel_reimbursements": round(total_fuel_reimbursements, 2),
+            "total_collected": round(total_collected, 2),
             "total_contracts": total_contracts,
             "total_km": total_km,
             "total_damage_fees": round(total_damage_fees, 2),
