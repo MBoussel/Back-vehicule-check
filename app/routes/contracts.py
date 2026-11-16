@@ -141,9 +141,6 @@ def update_contract(
 
     update_data = payload.model_dump(exclude_unset=True)
 
-    previous_rental_price = contract.rental_price
-    previous_platform_fee = contract.platform_fee
-    previous_net_revenue = contract.net_revenue
 
     if "contract_number" in update_data:
         existing_contract = (
@@ -169,19 +166,10 @@ def update_contract(
     for key, value in update_data.items():
         setattr(contract, key, value)
 
-    # For external contracts, keep the net revenue synchronized with the
-    # rental price and platform commission when the user did not edit it
-    # independently.
-    price_or_fee_changed = (
-        contract.rental_price != previous_rental_price
-        or contract.platform_fee != previous_platform_fee
-    )
-    net_revenue_explicitly_changed = (
-        "net_revenue" in update_data
-        and update_data["net_revenue"] != previous_net_revenue
-    )
-
-    if contract.is_external and price_or_fee_changed and not net_revenue_explicitly_changed:
+    # Net revenue is a derived value for external-platform contracts.
+    # Always recalculate it on every edit so a stale value sent by the
+    # frontend can never override the rental price minus platform commission.
+    if contract.is_external:
         rental_price = Decimal(str(contract.rental_price or 0))
         platform_fee = Decimal(str(contract.platform_fee or 0))
         contract.net_revenue = rental_price - platform_fee
