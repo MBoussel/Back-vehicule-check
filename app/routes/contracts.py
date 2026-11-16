@@ -1,9 +1,11 @@
 from fastapi import APIRouter, Depends, HTTPException
 from sqlalchemy.orm import Session, joinedload
 from datetime import datetime
+from decimal import Decimal
 
 from app.db.database import get_db
 from app.models.rental_contract import RentalContract
+from app.models.contract_closure import ContractClosure
 from app.models.vehicle import Vehicle
 from app.schemas.rental_contract import (
     RentalContractCreate,
@@ -139,6 +141,10 @@ def update_contract(
 
     update_data = payload.model_dump(exclude_unset=True)
 
+    previous_rental_price = contract.rental_price
+    previous_platform_fee = contract.platform_fee
+    previous_net_revenue = contract.net_revenue
+
     if "contract_number" in update_data:
         existing_contract = (
             db.query(RentalContract)
@@ -162,6 +168,51 @@ def update_contract(
 
     for key, value in update_data.items():
         setattr(contract, key, value)
+
+    # For external contracts, keep the net revenue synchronized with the
+    # rental price and platform commission when the user did not edit it
+    # independently.
+    price_or_fee_changed = (
+        contract.rental_price != previous_rental_price
+        or contract.platform_fee != previous_platform_fee
+    )
+    net_revenue_explicitly_changed = (
+        "net_revenue" in update_data
+        and update_data["net_revenue"] != previous_net_revenue
+    )
+
+    if contract.is_external and price_or_fee_changed and not net_revenue_explicitly_changed:
+        rental_price = Decimal(str(contract.rental_price or 0))
+        platform_fee = Decimal(str(contract.platform_fee or 0))
+        contract.net_revenue = rental_price - platform_fee
+
+    # If the contract already has a closure, update its rental base and
+    # recalculate the final amount without losing the fees entered at return.
+    closure = (
+        db.query(ContractClosure)
+        .filter(ContractClosure.contract_id == contract_id)
+        .first()
+    )
+    if closure is not None:
+        if contract.is_external:
+            base_revenue = (
+                Decimal(str(contract.net_revenue))
+                if contract.net_revenue is not None
+                else Decimal(str(contract.rental_price or 0))
+                    - Decimal(str(contract.platform_fee or 0))
+            )
+        else:
+            base_revenue = Decimal(str(contract.rental_price or 0))
+
+        closure.rental_price = base_revenue
+        closure.final_total = (
+            base_revenue
+            + Decimal(str(closure.extra_km_fee or 0))
+            + Decimal(str(closure.fuel_fee or 0))
+            + Decimal(str(closure.cleaning_fee or 0))
+            + Decimal(str(closure.other_fee or 0))
+            - Decimal(str(closure.discount_amount or 0))
+        )
 
     db.commit()
     db.refresh(contract)
