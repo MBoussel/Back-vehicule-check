@@ -4,6 +4,7 @@ from sqlalchemy.orm import Session
 from app.core.security import hash_password
 from app.db.database import get_db
 from app.models.user import User
+from app.models.enums import UserRole
 from app.schemas.user import UserCreate, UserResponse, UserUpdate
 from app.routes.auth import get_current_user
 from app.core.permissions import require_admin
@@ -68,6 +69,14 @@ def update_user(user_id: int, payload: UserUpdate, db: Session = Depends(get_db)
 
     update_data = payload.model_dump(exclude_unset=True)
 
+    if user_id == current_user.id and update_data.get("role") not in (None, user.role):
+        raise HTTPException(status_code=400, detail="You cannot change your own administrator role")
+
+    if user.role == UserRole.ADMIN and update_data.get("role") not in (None, UserRole.ADMIN):
+        admin_count = db.query(User).filter(User.role == UserRole.ADMIN).count()
+        if admin_count <= 1:
+            raise HTTPException(status_code=400, detail="At least one administrator must remain")
+
     if "password" in update_data:
         plain_password = update_data.pop("password")
         user.password_hash = hash_password(plain_password)
@@ -87,6 +96,12 @@ def delete_user(user_id: int, db: Session = Depends(get_db), current_user: User 
 
     if user is None:
         raise HTTPException(status_code=404, detail="User not found")
+    if user.id == current_user.id:
+        raise HTTPException(status_code=400, detail="You cannot delete your own account")
+    if user.role == UserRole.ADMIN:
+        admin_count = db.query(User).filter(User.role == UserRole.ADMIN).count()
+        if admin_count <= 1:
+            raise HTTPException(status_code=400, detail="At least one administrator must remain")
 
     db.delete(user)
     db.commit()
