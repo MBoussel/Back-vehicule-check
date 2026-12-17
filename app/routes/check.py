@@ -1,6 +1,7 @@
 from fastapi import APIRouter, Depends, HTTPException
 from fastapi.responses import FileResponse
 from sqlalchemy.orm import Session, joinedload
+from sqlalchemy.orm.attributes import set_committed_value
 from pathlib import Path
 
 from app.db.database import get_db
@@ -15,8 +16,42 @@ from app.routes.auth import get_current_user
 from app.schemas.check import CheckCreate, CheckResponse
 from app.services.check_comparator import compare_checks
 from app.services.pdf import generate_check_pdf
+from app.services.supabase_storage import create_signed_storage_url, get_supabase_client
 
 router = APIRouter(prefix="/checks", tags=["Checks"])
+
+
+def _sign_check_storage_urls(check: Check | None, storage_client=None) -> None:
+    if check is None:
+        return
+    set_committed_value(
+        check, "signature_url",
+        create_signed_storage_url(check.signature_url, client=storage_client),
+    )
+    set_committed_value(
+        check, "agent_signature_url",
+        create_signed_storage_url(check.agent_signature_url, client=storage_client),
+    )
+    for photo in check.photos or []:
+        set_committed_value(
+            photo, "file_url",
+            create_signed_storage_url(photo.file_url, client=storage_client),
+        )
+
+
+def _sign_contract_license_urls(contract, storage_client=None) -> None:
+    if contract is None:
+        return
+    for field in (
+        "license_front_photo_url",
+        "license_back_photo_url",
+        "secondary_license_front_photo_url",
+        "secondary_license_back_photo_url",
+    ):
+        set_committed_value(
+            contract, field,
+            create_signed_storage_url(getattr(contract, field), client=storage_client),
+        )
 
 
 @router.post("/", response_model=CheckResponse)
@@ -89,6 +124,7 @@ def create_check(
     if created_check is None:
         raise HTTPException(status_code=404, detail="Check not found")
 
+    _sign_check_storage_urls(created_check, get_supabase_client())
     return created_check
 
 
@@ -116,6 +152,7 @@ def complete_check(
 
     db.commit()
     db.refresh(check)
+    _sign_check_storage_urls(check, get_supabase_client())
 
     return check
 
@@ -125,7 +162,7 @@ def get_checks(db: Session = Depends(get_db), current_user: User = Depends(get_c
     query = db.query(Check)
     if not is_admin(current_user):
         query = query.filter(Check.user_id == current_user.id)
-    return (
+    checks = (
         query
         .options(
             joinedload(Check.photos).joinedload(CheckPhoto.damages),
@@ -136,6 +173,10 @@ def get_checks(db: Session = Depends(get_db), current_user: User = Depends(get_c
         .order_by(Check.check_date.desc())
         .all()
     )
+    storage_client = get_supabase_client()
+    for check in checks:
+        _sign_check_storage_urls(check, storage_client)
+    return checks
 
 
 @router.get("/{check_id}", response_model=CheckResponse)
@@ -153,6 +194,7 @@ def get_check(check_id: int, db: Session = Depends(get_db), current_user: User =
     )
 
     ensure_check_access(check, current_user)
+    _sign_check_storage_urls(check, get_supabase_client())
 
     return check
 
@@ -244,6 +286,11 @@ def generate_check_state_pdf(
                 .order_by(Check.check_date.desc())
                 .first()
             )
+
+    storage_client = get_supabase_client()
+    _sign_check_storage_urls(check, storage_client)
+    _sign_check_storage_urls(previous_departure, storage_client)
+    _sign_contract_license_urls(check.contract, storage_client)
 
     try:
         pdf_path = generate_check_pdf(check, previous_departure)
