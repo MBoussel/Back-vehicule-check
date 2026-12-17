@@ -124,7 +124,8 @@ def create_contract(payload: RentalContractCreate, db: Session = Depends(get_db)
             raise HTTPException(status_code=400, detail="Contract number already exists")
 
     vehicle = _get_vehicle_or_404(db, payload.vehicle_id)
-    _ensure_vehicle_available(db, payload.vehicle_id, payload.start_date, payload.end_date)
+    if contract_data.get("status") != "cancelled":
+        _ensure_vehicle_available(db, payload.vehicle_id, payload.start_date, payload.end_date)
 
     contract_data = _copy_vehicle_financial_defaults(contract_data, vehicle)
 
@@ -194,13 +195,14 @@ def update_contract(
     next_vehicle_id = update_data.get("vehicle_id", contract.vehicle_id)
     next_start_date = update_data.get("start_date", contract.start_date)
     next_end_date = update_data.get("end_date", contract.end_date)
-    _ensure_vehicle_available(
-        db,
-        next_vehicle_id,
-        next_start_date,
-        next_end_date,
-        exclude_contract_id=contract_id,
-    )
+    if update_data.get("status", contract.status) != "cancelled":
+        _ensure_vehicle_available(
+            db,
+            next_vehicle_id,
+            next_start_date,
+            next_end_date,
+            exclude_contract_id=contract_id,
+        )
 
     if "vehicle_id" in update_data:
         vehicle = _get_vehicle_or_404(db, update_data["vehicle_id"])
