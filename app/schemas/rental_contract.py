@@ -121,7 +121,6 @@ class RentalContractUpdate(BaseModel):
 
     status: Optional[str] = None
     signature_mode: Optional[str] = None
-    signed_pdf_url: Optional[str] = None
     terms_and_conditions: Optional[str] = None
 
 
