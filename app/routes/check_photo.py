@@ -9,6 +9,7 @@ from app.models.check_photo import CheckPhoto
 from app.models.enums import CheckStatus, PhotoType
 from app.models.photo_damage import PhotoDamage
 from app.models.user import User
+from app.core.permissions import ensure_check_access
 from app.routes.auth import get_current_user
 from app.schemas.check_photo import CheckPhotoUploadResponse
 from app.schemas.photo_damage import (
@@ -33,16 +34,13 @@ async def upload_check_photo(
     db: Session = Depends(get_db),
     current_user: User = Depends(get_current_user),
 ):
-    _ = current_user
-
     check = (
         db.query(Check)
         .options(joinedload(Check.photos))
         .filter(Check.id == check_id)
         .first()
     )
-    if check is None:
-        raise HTTPException(status_code=404, detail="Check not found")
+    ensure_check_access(check, current_user)
 
     existing_photo = (
     db.query(CheckPhoto)
@@ -85,8 +83,6 @@ def delete_check_photo(
     db: Session = Depends(get_db),
     current_user: User = Depends(get_current_user),
 ):
-    _ = current_user
-
     photo = (
         db.query(CheckPhoto)
         .options(
@@ -100,9 +96,7 @@ def delete_check_photo(
     if photo is None:
         raise HTTPException(status_code=404, detail="Photo not found")
 
-    check = photo.check
-    if check is None:
-        raise HTTPException(status_code=404, detail="Parent check not found")
+    check = ensure_check_access(photo.check, current_user)
 
     photo_type = photo.photo_type
 
@@ -155,6 +149,7 @@ def create_photo_damage(
 
     if photo is None:
         raise HTTPException(status_code=404, detail="Photo not found")
+    ensure_check_access(photo.check, current_user)
 
     db_damage = PhotoDamage(
         check_photo_id=photo_id,
@@ -195,6 +190,7 @@ def update_photo_damage(
 
     if damage is None:
         raise HTTPException(status_code=404, detail="Damage not found")
+    ensure_check_access(damage.photo.check if damage.photo else None, current_user)
 
     update_data = payload.model_dump(exclude_unset=True)
 
@@ -229,6 +225,7 @@ def delete_photo_damage(
 
     if damage is None:
         raise HTTPException(status_code=404, detail="Damage not found")
+    ensure_check_access(damage.photo.check if damage.photo else None, current_user)
 
     photo = damage.photo
     if photo is None:

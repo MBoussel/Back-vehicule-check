@@ -9,6 +9,7 @@ from app.models.check_photo import CheckPhoto
 from app.models.enums import CheckStatus, CheckType, VehicleStatus
 from app.models.rental_contract import RentalContract
 from app.models.user import User
+from app.core.permissions import ensure_check_access, get_contract_for_user, is_admin
 from app.models.vehicle import Vehicle
 from app.routes.auth import get_current_user
 from app.schemas.check import CheckCreate, CheckResponse
@@ -29,9 +30,7 @@ def create_check(
         raise HTTPException(status_code=404, detail="Vehicle not found")
 
     if payload.contract_id is not None:
-        contract = db.get(RentalContract, payload.contract_id)
-        if contract is None:
-            raise HTTPException(status_code=404, detail="Contract not found")
+        contract = get_contract_for_user(db, payload.contract_id, current_user)
 
         if contract.vehicle_id != payload.vehicle_id:
             raise HTTPException(
@@ -99,8 +98,6 @@ def complete_check(
     db: Session = Depends(get_db),
     current_user: User = Depends(get_current_user),
 ):
-    _ = current_user
-
     check = (
         db.query(Check)
         .options(
@@ -113,8 +110,7 @@ def complete_check(
         .first()
     )
 
-    if check is None:
-        raise HTTPException(status_code=404, detail="Check not found")
+    ensure_check_access(check, current_user)
 
     check.status = CheckStatus.COMPLETED
 
@@ -125,9 +121,12 @@ def complete_check(
 
 
 @router.get("/", response_model=list[CheckResponse])
-def get_checks(db: Session = Depends(get_db)):
+def get_checks(db: Session = Depends(get_db), current_user: User = Depends(get_current_user)):
+    query = db.query(Check)
+    if not is_admin(current_user):
+        query = query.filter(Check.user_id == current_user.id)
     return (
-        db.query(Check)
+        query
         .options(
             joinedload(Check.photos).joinedload(CheckPhoto.damages),
             joinedload(Check.contract),
@@ -140,7 +139,7 @@ def get_checks(db: Session = Depends(get_db)):
 
 
 @router.get("/{check_id}", response_model=CheckResponse)
-def get_check(check_id: int, db: Session = Depends(get_db)):
+def get_check(check_id: int, db: Session = Depends(get_db), current_user: User = Depends(get_current_user)):
     check = (
         db.query(Check)
         .options(
@@ -153,18 +152,14 @@ def get_check(check_id: int, db: Session = Depends(get_db)):
         .first()
     )
 
-    if check is None:
-        raise HTTPException(status_code=404, detail="Check not found")
+    ensure_check_access(check, current_user)
 
     return check
 
 
 @router.get("/{check_id}/compare")
-def compare_with_departure(check_id: int, db: Session = Depends(get_db)):
-    current_check = db.get(Check, check_id)
-
-    if current_check is None:
-        raise HTTPException(status_code=404, detail="Check not found")
+def compare_with_departure(check_id: int, db: Session = Depends(get_db), current_user: User = Depends(get_current_user)):
+    current_check = ensure_check_access(db.get(Check, check_id), current_user)
 
     if current_check.type_check != CheckType.RETURN:
         raise HTTPException(
@@ -210,8 +205,6 @@ def generate_check_state_pdf(
     db: Session = Depends(get_db),
     current_user: User = Depends(get_current_user),
 ):
-    _ = current_user
-
     check = (
         db.query(Check)
         .options(
@@ -224,8 +217,7 @@ def generate_check_state_pdf(
         .first()
     )
 
-    if check is None:
-        raise HTTPException(status_code=404, detail="Check not found")
+    ensure_check_access(check, current_user)
 
     previous_departure = None
 

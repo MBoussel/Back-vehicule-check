@@ -9,6 +9,7 @@ from sqlalchemy.orm import Session
 from app.db.database import get_db
 from app.models.check import Check
 from app.models.user import User
+from app.core.permissions import ensure_check_access
 from app.routes.auth import get_current_user
 from app.schemas.signature import SignatureUploadRequest, SignatureUploadResponse
 from app.services.supabase_storage import upload_bytes_to_supabase
@@ -75,8 +76,7 @@ def upload_check_signature(
     _ = current_user
 
     check = db.get(Check, check_id)
-    if check is None:
-        raise HTTPException(status_code=404, detail="Check not found")
+    ensure_check_access(check, current_user)
 
     file_bytes, filename, mime_type = extract_base64_payload(
         payload.signature_base64,
@@ -122,8 +122,7 @@ def upload_agent_signature(
     if check is None:
         raise HTTPException(status_code=404, detail="Check not found")
 
-    if current_user.role.value != "admin" and check.user_id != current_user.id:
-        raise HTTPException(status_code=403, detail="You cannot sign this check as agent")
+    ensure_check_access(check, current_user)
 
     file_bytes, filename, mime_type = extract_base64_payload(
         payload.signature_base64,

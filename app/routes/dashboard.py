@@ -6,6 +6,9 @@ from fastapi import APIRouter, Depends
 from sqlalchemy.orm import Session, joinedload
 
 from app.db.database import get_db
+from app.models.user import User
+from app.routes.auth import get_current_user
+from app.core.permissions import require_admin
 from app.models.contract_closure import ContractClosure
 from app.models.rental_contract import RentalContract
 from app.models.vehicle import Vehicle
@@ -24,7 +27,8 @@ def decimal_to_float(value: Decimal | None) -> float:
 
 
 @router.get("/stats")
-def get_dashboard_stats(db: Session = Depends(get_db)) -> dict[str, Any]:
+def get_dashboard_stats(db: Session = Depends(get_db), current_user: User = Depends(get_current_user)) -> dict[str, Any]:
+    require_admin(current_user)
     contracts = (
         db.query(RentalContract)
         .options(

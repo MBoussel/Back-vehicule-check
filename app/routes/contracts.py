@@ -4,6 +4,9 @@ from datetime import datetime
 from decimal import Decimal
 
 from app.db.database import get_db
+from app.models.user import User
+from app.routes.auth import get_current_user
+from app.core.permissions import get_contract_for_user, require_admin
 from app.models.rental_contract import RentalContract
 from app.models.contract_closure import ContractClosure
 from app.models.vehicle import Vehicle
@@ -67,9 +70,10 @@ def _copy_vehicle_financial_defaults(
 
 # ✅ CREATE
 @router.post("/", response_model=RentalContractResponse)
-def create_contract(payload: RentalContractCreate, db: Session = Depends(get_db)):
+def create_contract(payload: RentalContractCreate, db: Session = Depends(get_db), current_user: User = Depends(get_current_user)):
 
     contract_data = payload.model_dump()
+    contract_data["created_by"] = current_user.id
 
     contract_number = contract_data.get("contract_number")
 
@@ -99,18 +103,17 @@ def create_contract(payload: RentalContractCreate, db: Session = Depends(get_db)
 
 # ✅ GET ALL
 @router.get("/", response_model=list[RentalContractResponse])
-def get_contracts(db: Session = Depends(get_db)):
-    return (
-        db.query(RentalContract)
-        .options(joinedload(RentalContract.vehicle))
-        .order_by(RentalContract.id.desc())
-        .all()
-    )
+def get_contracts(db: Session = Depends(get_db), current_user: User = Depends(get_current_user)):
+    query = db.query(RentalContract).options(joinedload(RentalContract.vehicle))
+    if current_user.role.value != "admin":
+        query = query.filter(RentalContract.created_by == current_user.id)
+    return query.order_by(RentalContract.id.desc()).all()
 
 
 # ✅ GET ONE
 @router.get("/{contract_id}", response_model=RentalContractResponse)
-def get_contract(contract_id: int, db: Session = Depends(get_db)):
+def get_contract(contract_id: int, db: Session = Depends(get_db), current_user: User = Depends(get_current_user)):
+    get_contract_for_user(db, contract_id, current_user)
     contract = (
         db.query(RentalContract)
         .options(
@@ -133,11 +136,9 @@ def update_contract(
     contract_id: int,
     payload: RentalContractUpdate,
     db: Session = Depends(get_db),
+    current_user: User = Depends(get_current_user),
 ):
-    contract = db.get(RentalContract, contract_id)
-
-    if contract is None:
-        raise HTTPException(status_code=404, detail="Contract not found")
+    contract = get_contract_for_user(db, contract_id, current_user)
 
     update_data = payload.model_dump(exclude_unset=True)
 
@@ -210,7 +211,8 @@ def update_contract(
 
 # ✅ DELETE
 @router.delete("/{contract_id}")
-def delete_contract(contract_id: int, db: Session = Depends(get_db)):
+def delete_contract(contract_id: int, db: Session = Depends(get_db), current_user: User = Depends(get_current_user)):
+    require_admin(current_user)
     contract = db.get(RentalContract, contract_id)
 
     if contract is None:

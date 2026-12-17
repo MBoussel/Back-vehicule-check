@@ -5,6 +5,9 @@ from fastapi import APIRouter, Depends, HTTPException
 from sqlalchemy.orm import Session, joinedload
 
 from app.db.database import get_db
+from app.models.user import User
+from app.routes.auth import get_current_user
+from app.core.permissions import get_contract_for_user
 from app.models.check import Check
 from app.models.contract_closure import ContractClosure
 from app.models.enums import CheckStatus, CheckType
@@ -161,7 +164,8 @@ def _sync_vehicle_mileage(contract: RentalContract, closure_data: dict) -> None:
 
 
 @router.get("/{contract_id}/closure", response_model=ContractClosureResponse)
-def get_contract_closure(contract_id: int, db: Session = Depends(get_db)):
+def get_contract_closure(contract_id: int, db: Session = Depends(get_db), current_user: User = Depends(get_current_user)):
+    get_contract_for_user(db, contract_id, current_user)
     closure = (
         db.query(ContractClosure)
         .filter(ContractClosure.contract_id == contract_id)
@@ -179,6 +183,7 @@ def create_contract_closure(
     contract_id: int,
     payload: ContractClosureCreate,
     db: Session = Depends(get_db),
+    current_user: User = Depends(get_current_user),
 ):
     contract = (
         db.query(RentalContract)
@@ -187,7 +192,7 @@ def create_contract_closure(
         .first()
     )
 
-    if contract is None:
+    if contract is None or (current_user.role.value != "admin" and contract.created_by != current_user.id):
         raise HTTPException(status_code=404, detail="Contract not found")
 
     existing_closure = (
@@ -225,6 +230,7 @@ def update_contract_closure(
     contract_id: int,
     payload: ContractClosureUpdate,
     db: Session = Depends(get_db),
+    current_user: User = Depends(get_current_user),
 ):
     contract = (
         db.query(RentalContract)
@@ -233,7 +239,7 @@ def update_contract_closure(
         .first()
     )
 
-    if contract is None:
+    if contract is None or (current_user.role.value != "admin" and contract.created_by != current_user.id):
         raise HTTPException(status_code=404, detail="Contract not found")
 
     closure = (

@@ -13,6 +13,7 @@ from app.models.contract_closure import ContractClosure
 if TYPE_CHECKING:
     from app.models.check import Check
     from app.models.vehicle import Vehicle
+    from app.models.user import User
 
 
 class RentalContract(Base):
@@ -30,6 +31,10 @@ class RentalContract(Base):
     vehicle_id: Mapped[int] = mapped_column(
         ForeignKey("vehicles.id", ondelete="RESTRICT"),
         nullable=False,
+    )
+    # Historical contracts keep NULL because their original creator is unknown.
+    created_by: Mapped[int | None] = mapped_column(
+        ForeignKey("users.id", ondelete="SET NULL"), nullable=True, index=True
     )
     source: Mapped[str] = mapped_column(String(50), nullable=False, default="internal")
     is_external: Mapped[bool] = mapped_column(nullable=False, default=False)
@@ -96,6 +101,7 @@ class RentalContract(Base):
     )
 
     vehicle: Mapped["Vehicle"] = relationship(back_populates="contracts")
+    creator: Mapped["User | None"] = relationship(foreign_keys=[created_by])
     checks: Mapped[list["Check"]] = relationship(back_populates="contract")
 
     closure: Mapped["ContractClosure | None"] = relationship(

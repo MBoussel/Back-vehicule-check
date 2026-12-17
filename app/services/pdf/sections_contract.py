@@ -312,7 +312,7 @@ def build_agent_block(check: Check, styles) -> list[Any]:
     user = check.user
     elements: list[Any] = []
 
-    elements.append(build_section_title("Agent ayant réalisé le contrôle", styles))
+    elements.append(build_section_title("Agent ayant réalisé l’état des lieux", styles))
 
     if user is None:
         elements.append(build_info_table([["Nom", "-"], ["Email", "-"]]))

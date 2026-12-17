@@ -3,6 +3,9 @@ from sqlalchemy import func
 from sqlalchemy.orm import Session
 
 from app.db.database import get_db
+from app.models.user import User
+from app.routes.auth import get_current_user
+from app.core.permissions import require_admin
 from app.models.contract_closure import ContractClosure
 from app.models.rental_contract import RentalContract
 from app.models.vehicle import Vehicle
@@ -58,7 +61,8 @@ def _sync_current_mileage_from_closed_contracts(
 
 
 @router.post("/", response_model=VehicleResponse)
-def create_vehicle(vehicle: VehicleCreate, db: Session = Depends(get_db)):
+def create_vehicle(vehicle: VehicleCreate, db: Session = Depends(get_db), current_user: User = Depends(get_current_user)):
+    require_admin(current_user)
     vehicle_data = vehicle.model_dump()
     if vehicle_data.get("initial_mileage") is None:
         vehicle_data["initial_mileage"] = vehicle_data.get("current_mileage", 0)
@@ -70,14 +74,16 @@ def create_vehicle(vehicle: VehicleCreate, db: Session = Depends(get_db)):
 
 
 @router.get("/", response_model=list[VehicleResponse])
-def get_vehicles(db: Session = Depends(get_db)):
+def get_vehicles(db: Session = Depends(get_db), current_user: User = Depends(get_current_user)):
+    _ = current_user
     vehicles = db.query(Vehicle).all()
     _sync_current_mileage_from_closed_contracts(vehicles, db)
     return vehicles
 
 
 @router.get("/{vehicle_id}", response_model=VehicleResponse)
-def get_vehicle(vehicle_id: int, db: Session = Depends(get_db)):
+def get_vehicle(vehicle_id: int, db: Session = Depends(get_db), current_user: User = Depends(get_current_user)):
+    _ = current_user
     vehicle = db.get(Vehicle, vehicle_id)
 
     if vehicle is None:
@@ -88,7 +94,8 @@ def get_vehicle(vehicle_id: int, db: Session = Depends(get_db)):
 
 
 @router.put("/{vehicle_id}", response_model=VehicleResponse)
-def update_vehicle(vehicle_id: int, data: VehicleUpdate, db: Session = Depends(get_db)):
+def update_vehicle(vehicle_id: int, data: VehicleUpdate, db: Session = Depends(get_db), current_user: User = Depends(get_current_user)):
+    require_admin(current_user)
     vehicle = db.get(Vehicle, vehicle_id)
 
     if vehicle is None:
@@ -103,7 +110,8 @@ def update_vehicle(vehicle_id: int, data: VehicleUpdate, db: Session = Depends(g
 
 
 @router.delete("/{vehicle_id}")
-def delete_vehicle(vehicle_id: int, db: Session = Depends(get_db)):
+def delete_vehicle(vehicle_id: int, db: Session = Depends(get_db), current_user: User = Depends(get_current_user)): 
+    require_admin(current_user)
     vehicle = db.get(Vehicle, vehicle_id)
 
     if vehicle is None:

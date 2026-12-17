@@ -127,6 +127,7 @@ class RentalContractUpdate(BaseModel):
 
 class RentalContractResponse(RentalContractBase):
     id: int
+    created_by: Optional[int] = None
     created_at: datetime
     updated_at: datetime
 
