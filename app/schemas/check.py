@@ -25,7 +25,7 @@ class CheckPhotoCreate(BaseModel):
 class CheckPhotoResponse(BaseModel):
     id: int
     photo_type: PhotoType
-    file_url: str
+    file_url: Optional[str] = None
     file_name: Optional[str] = None
     display_order: int
     has_damage: bool

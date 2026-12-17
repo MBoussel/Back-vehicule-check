@@ -92,6 +92,11 @@ def create_signed_storage_url(
     except HTTPException:
         raise
     except Exception as error:
+        # A few legacy photo rows point to files that no longer exist.
+        # Keep the check API usable and let the UI show that image as unavailable.
+        status_code = getattr(error, "status_code", None)
+        if status_code == 404 or "object not found" in str(error).lower():
+            return None
         raise HTTPException(
             status_code=502,
             detail="Unable to create a temporary link for a stored file",
