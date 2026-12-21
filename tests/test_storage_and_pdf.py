@@ -86,3 +86,9 @@ def test_pdf_photo_caption_does_not_embed_temporary_url():
     assert "Photo intégrée au présent PDF" in paragraph.getPlainText()
     assert "signed.example" not in paragraph.getPlainText()
     assert "<link" not in paragraph.getPlainText()
+
+
+def test_create_signed_storage_url_rejects_invalid_reference():
+    with pytest.raises(HTTPException) as error:
+        create_signed_storage_url("https://example.com/not-a-storage-url")
+    assert error.value.status_code == 500
