@@ -1,7 +1,6 @@
 from __future__ import annotations
 
 from typing import Any
-from xml.sax.saxutils import escape
 
 from reportlab.lib import colors
 from reportlab.lib.enums import TA_LEFT
@@ -23,28 +22,14 @@ from app.services.pdf.utils import (
 
 
 def build_photo_link(photo, styles) -> Paragraph:
-    link_style = ParagraphStyle(
-        "PhotoHdLink",
-        parent=styles["Normal"],
-        fontName="Helvetica-Bold",
-        fontSize=8,
-        textColor=colors.HexColor("#2563EB"),
-        spaceBefore=4,
-        spaceAfter=2,
-    )
-
-    file_url = getattr(photo, "file_url", None)
-
-    if not file_url:
+    """Explain that the photo is embedded, without adding an expiring URL."""
+    if not getattr(photo, "file_url", None):
         return Paragraph("Lien photo HD indisponible.", styles["Normal"])
 
-    safe_url = escape(str(file_url), {'"': "&quot;"})
-
     return Paragraph(
-        f'<link href="{safe_url}">Voir la photo HD / zoomer</link>',
-        link_style,
+        "Photo intégrée au présent PDF. Le fichier image est consultable dans ce document.",
+        styles["Normal"],
     )
-
 
 def build_single_damage_table(photo) -> Table:
     rows = build_damage_summary(photo)
