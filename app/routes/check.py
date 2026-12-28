@@ -1,6 +1,7 @@
 from fastapi import APIRouter, Depends, HTTPException
 from fastapi.responses import FileResponse
 from sqlalchemy.orm import Session, joinedload
+from sqlalchemy.orm.attributes import set_committed_value
 from pathlib import Path
 
 from app.db.database import get_db
@@ -202,6 +203,83 @@ def compare_with_departure(check_id: int, db: Session = Depends(get_db)):
         )
 
     return compare_checks(departure, current_check)
+
+
+@router.get("/{check_id}/pdf/with-photos-from/{photos_check_id}")
+def generate_combined_check_pdf(
+    check_id: int,
+    photos_check_id: int,
+    db: Session = Depends(get_db),
+    current_user: User = Depends(get_current_user),
+):
+    """Generate a PDF using check_id's data/signatures and another check's photos.
+
+    This is deliberately read-only: the source photo relationship is swapped only
+    in the in-memory ORM object and restored immediately after PDF generation.
+    """
+    options = (
+        joinedload(Check.photos).joinedload(CheckPhoto.damages),
+        joinedload(Check.vehicle),
+        joinedload(Check.user),
+        joinedload(Check.contract),
+    )
+    check = (
+        db.query(Check)
+        .options(*options)
+        .filter(Check.id == check_id)
+        .first()
+    )
+    photos_check = (
+        db.query(Check)
+        .options(joinedload(Check.photos).joinedload(CheckPhoto.damages))
+        .filter(Check.id == photos_check_id)
+        .first()
+    )
+
+    if check is None or photos_check is None:
+        raise HTTPException(status_code=404, detail="Check not found")
+
+    # Restrict this operation to the owner of both checks.
+    if check.user_id != current_user.id or photos_check.user_id != current_user.id:
+        raise HTTPException(status_code=403, detail="Not allowed to combine these checks")
+
+    if (
+        check.type_check != CheckType.DEPARTURE
+        or photos_check.type_check != CheckType.DEPARTURE
+        or check.contract_id is None
+        or check.contract_id != photos_check.contract_id
+        or check.vehicle_id != photos_check.vehicle_id
+    ):
+        raise HTTPException(
+            status_code=400,
+            detail="Checks must be departure inspections for the same contract and vehicle",
+        )
+
+    if not check.signature_url or not check.agent_signature_url:
+        raise HTTPException(status_code=400, detail="Both signatures are required")
+
+    if not photos_check.photos:
+        raise HTTPException(status_code=400, detail="The source check has no photos")
+
+    original_photos = check.photos
+    set_committed_value(check, "photos", photos_check.photos)
+    try:
+        pdf_path = generate_check_pdf(check, None)
+    except Exception as e:
+        raise HTTPException(
+            status_code=500,
+            detail=f"PDF generation failed: {str(e)}",
+        )
+    finally:
+        set_committed_value(check, "photos", original_photos)
+
+    contract_name = check.contract.contract_number if check.contract else f"check-{check.id}"
+    filename = f"{contract_name}-Departure-combined.pdf"
+    return FileResponse(
+        path=pdf_path,
+        media_type="application/pdf",
+        filename=filename,
+    )
 
 
 @router.get("/{check_id}/pdf")
